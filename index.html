@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Maresia</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<meta name="theme-color" content="#0c1b2a">
+<meta name="claude:search" content="Maresia é um tocador de música com faixas instrumentais geradas no navegador e uma playlist com links de busca e arquivos do próprio aparelho. Dá para buscar, filtrar por clima, curtir, embaralhar e repetir, sem planos nem anúncios. Parecido com apps de streaming de música.">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#e9f1f3;--card:#fff;--ink:#102a43;--mute:#526a7e;--hi:#c2185b}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#0c1b2a;--card:#152b40;--ink:#e8f4f6;--mute:#9bb3c4;--hi:#ff6fa5}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0c1b2a;--card:#152b40;--ink:#e8f4f6;--mute:#9bb3c4;--hi:#ff6fa5}
+:root{box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+*{box-sizing:inherit}
+body{margin:0;background:var(--bg);color:var(--ink);font:500 16px 'Bricolage Grotesque',system-ui,sans-serif}
+[hidden]{display:none!important}
+main{max-width:680px;margin:auto;padding:20px 16px 190px}
+h1{font-size:3rem;font-weight:800;margin:0 0 12px;letter-spacing:-.03em}
+input[type=search]{width:100%;padding:12px 16px;border:0;border-radius:99px;background:var(--card);color:var(--ink);font:inherit}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+:focus-visible{outline:2px solid var(--hi)}
+#tabs{display:flex;gap:8px;overflow-x:auto;padding:12px 0}
+#tabs button{white-space:nowrap;padding:8px 14px;border-radius:99px;background:var(--card)}
+#tabs button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.row{display:flex;align-items:center;gap:12px;padding:8px 0}
+.play{flex:1;display:flex;align-items:center;gap:12px;text-align:left;padding:0}
+.art{width:54px;height:54px;border-radius:50%;flex:none}
+small{display:block;color:var(--mute)}
+.on b,.like[aria-pressed=true],.opt[aria-pressed=true]{color:var(--hi)}
+.like{font-size:1.5rem}
+footer{position:fixed;left:0;right:0;bottom:0;background:var(--card);padding:10px 16px calc(10px + env(safe-area-inset-bottom,0px));box-shadow:0 -4px 20px #0002}
+footer>*{max-width:648px;margin:auto}
+canvas{display:block;width:100%;height:36px}
+#seek,#vol{accent-color:var(--hi)}
+#seek{display:block;width:100%}
+.ctl{display:flex;justify-content:space-between;align-items:center;font-size:1.4rem}
+#pp{width:52px;height:52px;border-radius:50%;background:var(--hi);color:var(--card)}
+#vol{width:80px}
+</style>
+</head>
+<body>
+<main>
+<h1>Maresia</h1>
+<input type="search" id="q" placeholder="Buscar música ou clima" aria-label="Buscar">
+<div id="tabs"></div>
+<div id="list"></div>
+</main>
+<footer>
+<div><b id="now">Escolha uma faixa</b></div>
+<audio id="au" controls hidden style="display:block;width:100%"></audio>
+<canvas id="wave" width="640" height="36"></canvas>
+<input type="range" id="seek" min="0" max="128" value="0" aria-label="Progresso">
+<div class="ctl">
+<button class="opt" id="sh" aria-pressed="false" aria-label="Aleatório">🔀</button>
+<button id="prev" aria-label="Anterior">⏮</button>
+<button id="pp" aria-label="Tocar">▶</button>
+<button id="next" aria-label="Próxima">⏭</button>
+<button class="opt" id="rp" aria-pressed="false" aria-label="Repetir">🔁</button>
+<input type="range" id="vol" min="0" max="1" step=".05" value=".6" aria-label="Volume">
+</div>
+</footer>
+<script>
+const $=id=>document.getElementById(id);
+// nome, clima, bpm, nota base, timbre, cor
+const T=[['Janela Aberta','Calma',76,57,'sine',190],['Ônibus das Seis','Foco',92,52,'triangle',225],['Sorvete Derretendo','Alegre',116,60,'triangle',335],['Luz de Poste','Noite',84,50,'sine',265],['Pé na Areia','Alegre',108,55,'square',30],['Chuva no Telhado','Calma',68,53,'triangle',210],['Última Página','Foco',88,58,'sine',150],['Madrugada Azul','Noite',72,48,'sawtooth',245]];
+let likes=[];try{likes=JSON.parse(localStorage.getItem('likes'))||[]}catch(e){}
+const P='Descansar a mente',C='Meu celular';
+let bd,aviso='';
+const loja=()=>bd.transaction('a','readwrite').objectStore('a');
+try{const r=indexedDB.open('maresia',1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>{bd=r.result;const c=loja().openCursor();c.onsuccess=()=>{const x=c.result;if(x){files[x.key]=URL.createObjectURL(x.value);x.continue()}else list()}}}catch(e){}
+function guardar(e){
+ for(const f of e.target.files){const k=f.name.replace(/\.\w+$/,'');files[k]=URL.createObjectURL(f);
+  const falhou=()=>{aviso='Não consegui guardar tudo. Algumas músicas só ficam até você fechar o app.';list()};
+  try{loja().put(f,k).onerror=falhou}catch(x){falhou()}}
+ list();
+}
+function celular(q){
+ const k=Object.keys(files).filter(n=>n.toLowerCase().includes(q)).sort();
+ $('list').innerHTML='<p><label for="fs"><b>Adicionar músicas do celular</b></label><br><input type="file" id="fs" accept="audio/*" multiple></p><p>'+aviso+'</p>'+(k.map(n=>`<div class="row"><button class="play" data-f="${esc(n)}">▶ <b>${esc(n)}</b></button><button data-r="${esc(n)}" aria-label="Remover">✕</button></div>`).join('')||'<p>Escolha os áudios baixados para ouvir aqui.</p>');
+ $('fs').onchange=guardar;
+}
+const M=`Love Me Again|John Newman;I'm Just a Kid|Simple Plan;Behind Blue Eyes|Limp Bizkit;Day One (Interstellar Theme)|Hans Zimmer;I Can Do Anything / Finale|Christopher Lennertz;STAY|The Kid LAROI, Justin Bieber;Be My Baby|The Ronettes;Be My Baby - Remastered|The Ronettes;We're Finally Landing|Home;Your New Home|Gooseworx, Evan Alderete;Lover Girl|Laufey;World Hold On|Bob Sinclar, FISHER, Steve Edwards;Everybody Wants To Rule The World|Tears For Fears;Pudim Amassado|Gato Galactico;Lagartixa Tropical|Exclusive Os Cabides;Lagartixa Tropical|Arthur Diniz;More Than Words|Extreme;Sign of the Times|Harry Styles;Never Ever Getting Rid of Me|Christopher Fitzgerald, Kimiko Glenn;Total Eclipse of the Heart|Bonnie Tyler;Dragão de Nome Impronunciável|kamaitachi;É preciso saber viver|Titãs;Dumb Ways to Die|Tangerine Kitty;All the moutains are high|Zé da Timba;BANG|Unroyal;A História do Mamute|El Bando;Sou Rebelde (Soy Rebelde)|Lilian;Eu Sem Você (Por Que Te Vás)|Lilian;Purple Rain|Prince;Jax Toy|Jakeneutron, Michael Kovach;FanDUBLADO - A Million Gruesome Ways To Die|Fera Do Acre;Alô Virgínia - Ao Vivo|Grupo Chocolate, Turma do Pagode;Pau Que Nasce Torto / Melô do Tchan|É O Tchan;Wanna Be Startin' Somethin'|Michael Jackson;Anna Júlia|Los Hermanos;Loser, Baby - NerViSon Remix|KittenSneeze, NerViSon, Tunnelberg;The Synth Wars|Bendrr;Creep|Radiohead;Moonlight Sonata 1st Movement|Beethoven, Marioverehrer;Cálice|Indireto, Pitty;Agora Fudeu|Serginho da Vassoura;2345MEIA78|Gabriel O Pensador;Retrato de um Playboy (Parte II)|Gabriel O Pensador;Open Up Your Heart|The McGuire Sisters;Na Sua Estante|Pitty;Déjà Vu|Pitty;Someone Like You|Adele;Judas|Lady Gaga;Tremendo Vacilão|Perlla;CABELO CARACOL|Marcelo Tofani, Davi Horta, Pepito;Panela de Pressão|Rodolfo & ET;Everlong|Foo Fighters;Xibom Bombom|As Meninas;Cachimbo da Paz|Gabriel O Pensador, Lulu Santos;Hey There Delilah|Plain White T's;Chuva Chuvisco Chuvarada|A Turma do Cocoricó, Hélio Ziskind;Chove Chuva|Jorge Ben Jor;Sentimento Bom|Circuito Reggae, Filosofia Reggae;Ai, Ai, Ai...|Vanessa da Mata;Marrom Bombom|Os Morenos;Caramelldansen|Caramella Girls;Loser|Tame Impala;O Baile Todo|Bonde do Tigrão;Otherside|Red Hot Chili Peppers;Chop Suey!|System Of A Down;Last Resort|Papa Roach;Amor de Que|Pabllo Vittar;Sujeito De Sorte|Belchior;All The Things She Said|t.A.T.u.;Stereo Love|Edward Maya, Vika Jigulina;Blinding Lights|The Weeknd;Blah Blah Blah|Armin van Buuren;Stadium Rave|SpongeBob SquarePants;The Fox|Ylvis;Pizza Theme|TheToxicLyfystyle Records;Satisfaction - Hardwell & Maddix|David Guetta, Benny Benassi;Clack Bum|Mc J Mito, DJ Borest;Luz do Luar|Mc Tato, DJ Ak beats;We're Not Gonna Take It|Twisted Sister;Hotel Room Service|Pitbull;Start Me Up|The Rolling Stones;Fly Me To The Moon|Juliana Chahayed;Rhinestone Eyes|Gorillaz;Counting Stars|OneRepublic;We Built This City|Starship;Space Song|Beach House;Roxanne|The Police;What Is Love|Haddaway;Uptown Funk|Mark Ronson, Bruno Mars;Midnight City|M83;Stayin' Alive|Bee Gees;Bad Romance|Lady Gaga;Chlorine|Twenty One Pilots;Blitzkrieg Bop|Ramones;Hoje|Ludmilla;Where Have You Been - Orchestral|rudo made it, COSKO;End of Beginning|Djo;Pass The Dutchie|Musical Youth;Quero Que Tu Vá|Ananda, Mala Rodríguez;Gypsy Woman|Crystal Waters;Thrift Shop|Macklemore & Ryan Lewis;I Wanna Be A Machine|The Living Tombstone;不可思議のカルテ movie Ver.|カワイヒデヒロ;Seven Minutes in Heaven|Mindless Self Indulgence;Exit Music (For A Film)|Radiohead;misery.|pupsies;Smalltown Boy - Slowed Down|Bronski Beat;Le Ball|Gabry Ponte, Lupage;We're Going To Be Friends|The White Stripes;Vinheta|Clarice Falcão;Californication|Red Hot Chili Peppers;Careless Whisper|George Michael;Why'd You Only Call Me When You're High?|Arctic Monkeys;Safe and Sound|Capital Cities;Don't Stop Me Now|Queen;I Will Survive|Gloria Gaynor;Gimme! Gimme! Gimme!|ABBA;Let's Groove|Earth, Wind & Fire;Smooth Criminal|Michael Jackson;In My Gut|The Toxic Avenger;Når Nordlyset Er Tilbake|DJ Elie Matta;Oblivion|M83, Susanne Sundfør;STORM II|GENER8ION, Yung Lean;This fffire|Franz Ferdinand;Rise|The Toxic Avenger, Gildaa;The Lazy Song|Bruno Mars;Yes Sir, I Can Boogie|Baccara;Oh Klahoma|Jack Stauber;Ela Só Pensa em Beijar|MC Leozinho, DJ Marlboro;Admirável Chip Novo|Pitty;Ainda Gosto Dela|Skank;Ramalama (Bang Bang)|Róisín Murphy;Rock That Body - Slowed|dreamsoda;Happier Than Ever|Billie Eilish;Feel So Close|Calvin Harris;You Make My Dreams|Daryl Hall & John Oates;Hot N Cold|Katy Perry;Heart Of Glass|Blondie;I Really Want to Stay at Your House|Rosa Walton, Hallie Coggins;The Days - NOTION Remix|Chrystal, NOTION;Off to Bed|The Blasting Company;silly cat|Carpe, sakuracloud;Disco|Surf Curse;hello!|bee;Eyes Without A Face|Billy Idol;Let You Down|Dawid Podsiadło;Andar com fé|Gilberto Gil;Palco|Gilberto Gil;Please Don't Go|KC & The Sunshine Band;Como eu quero|Kid Abelha;Pescador de ilusões|O Rappa;Quantas Vezes|Murart;Amor E Sexo|Rita Lee;this is what falling in love feels like|JVKE, Ramengvrl;Rock That Body|Black Eyed Peas;Jingle Bell|Menor Teteu;Black Betty|Spiderbait;K.O.|Pabllo Vittar;Desentorta|MC Timbu, MC DL 22;Quero Te Encontrar|Claudinho & Buchecha;Fábrica de Saudades|SBTube;Paparazzi|Lady Gaga;Lovefool|The Cardigans;Parado no Bailão|MC L da Vinte, MC Gury;Dark Aria Lv2|Miura Jam BR;A noite|Tiê;Smalltown Boy|Bronski Beat;Epitáfio|Titãs;Ele é gay ou europeu|Teste;Mr. Saxobeat|Vaskan, HARDSTYLE MAGE;Happy Together|The Turtles;Without You|Harry Nilsson;Baby One More Time - vocal|Party Tyme;Vaitimbora|Mari Froes, Trinix;Welcome to The Internet|Bo Burnham;Cowpoke|Isaiah Sheffield;One Way Or Another|Blondie;Heads Will Roll - A-Trak Remix|Yeah Yeah Yeahs;Butterfly|KROMA, New Beat Order;Black Hole Sun|Soundgarden;Unity|TheFatRat;Baby|Justin Bieber, Ludacris;My Way|Frank Sinatra;Mulher de fases|Raimundos;2 Lados da Moeda (Itadori Yuji)|Basara;Bitter Sweet Symphony|The Verve;Starman|David Bowie;Right Round - Benny Benassi Remix|Flo Rida, Kesha;GESHUOU|INOHA;Summer|Good Kid;インフェルノ|Mrs. GREEN APPLE;Duvet|bôa;Heart-Shaped Box|Nirvana;Toxicity|System Of A Down;Dancing Queen|ABBA;Cake By The Ocean|DNCE;Can You Feel My Heart|Bring Me The Horizon;The Real Slim Shady|Eminem;California Dreamin'|The Mamas & The Papas;Boys Don't Cry|The Cure;Toxic|Britney Spears;Poker Face|Lady Gaga;Centuries|Fall Out Boy;Sweet Dreams (Are Made of This)|Eurythmics;R U Mine?|Arctic Monkeys;All Star|Smash Mouth;Hit the Road Jack|Ray Charles;Mr. Blue Sky|Electric Light Orchestra;Moves Like Jagger|Maroon 5, Christina Aguilera;House of Memories|Panic! At The Disco;Money|The Drums;Should I Stay or Should I Go|The Clash;Zombie|The Cranberries;Just Dance|Lady Gaga, Colby O'Donis;Bad|Michael Jackson;Skyfall|Adele;Monster|Skillet;Cupid's Chokehold|Gym Class Heroes;Dilemma|Green Day;The American Dream Is Killing Me|Green Day;Lucky Day|Nicola Roberts;Por Supuesto|Marina Sena;Washing Machine Heart|Mitski;Little Dark Age|MGMT;American Boy|Estelle, Kanye West;Bring Me To Life|Evanescence;Somebody's Watching Me|Rockwell;I Love It|Icona Pop, Charli xcx;The Spectacular Spider-Man|véløma, The Tender Box;Brain Stew|Green Day;Basket Case|Green Day;American Idiot|Green Day;Boulevard of Broken Dreams|Green Day;Holiday|Green Day;When I Come Around|Green Day;Last Night on Earth|Green Day;Lay All Your Love On Me|ABBA;Pump It|Black Eyed Peas;Take Me Out|Franz Ferdinand;Given Up|Linkin Park;Rock Descontrolado|MC Flavinho, MC Guto VGS;Anjos|Venere Vai Venus;Wild Side -Anime Ver.-|ALI;Babydoll|OutsU;Party Tonight|J-ROCK'S;Vida De Empreguete|Empreguetes;Imprevisto|Yago Oproprio, Rô Rosa;My Love Mine All Mine|Mitski;O Astronauta de Mármore - Ao Vivo|Nenhum De Nós;There's Nothing Holdin' Me Back|Party Tyme;The Night Begin to Shine|B.E.R.;Bang Bang|K'NAAN, Adam Levine;Tic Tic Tac|Carrapicho;Bagulho No Bumba|Os Virgulóides;Somebody|The Vingance;Christmas Kids|Roar;Where Is My Mind?|Pixies;Gdzie Jest Biały Węgorz (Zejście)|Cypis;Mayonaka no Door ~stay with me|Miki Matsubara;Who Can It Be Now?|Men At Work;Hear Me Now - Sped Up Version|Alok, Zeeba, Bruno Martini;Trabalho Sujo|Dawid;Vilão|Dawid;Tu me Traiste|Zé Badalhoco;BAD ENDING FUNK|Shimuda, SlowlyDying;Don't Stop The Rock|Freestyle;Filho Meu|Thalles Roberto;The Hanging Tree|James Newton Howard, Jennifer Lawrence;大大大大大好きな君へ♡ - 静ver.|好本 静 (CV.長縄まりあ);Deceptacon|Le Tigre;Somewhere I Belong|Linkin Park;Kymora|MangoKing;Faint|Linkin Park;What I've Done|Linkin Park;In the End|Linkin Park;The Emptiness Machine|Linkin Park;Spider Dance|Toby Fox;ASGORE|Toby Fox;Song That Might Play When You Fight Sans|Toby Fox;Once Upon a Time|Toby Fox;Stronger Than You PT-BR|Branime Studios;Can't Stop|Red Hot Chili Peppers;BIG SHOT|Toby Fox;Undertale: Last Breath|Moikey;Interstellar Retribution|Nick Nitro;I Gotta Feeling|Black Eyed Peas;Meio a Meio|Lucas Machado, Marcos Sacramento;Passing Through (Can't the Future Just Wait)|Kaden MacKay;On Melancholy Hill|Gorillaz;Aposta Brutal|Henrique Mendonça;You Spin Me Round (Like a Record)|Dead Or Alive;MEGALOVANIA|Toby Fox;7 Weeks & 3 Days|yungatita;World's Smallest Violin|AJR;Five Nights at Freddy's|The Living Tombstone;Hayloft|Mother Mother;Rebelde|RBD;Blue (Da Ba Dee)|Eiffel 65, Gabry Ponte;Fukashigi no Carte - TV Size|Onsei TV;Tudo Permanece|Adventure Time;Join Us for a Bite|JT Music;I Got No Time|The Living Tombstone;Hayloft II|Mother Mother;Never Be Alone|Shadrow;Basics in Behavior|The Living Tombstone, OR3O;Prom Queen|Beach Bunny;Tek It|Cafuné;ALL MY FELLAS|Frizk;Paranoia|KENTENSHI;Im Doing Fine|Marino;Lust|Marino, Alexandria;A feira|O Rappa;Lose Yourself|Eminem;The Loser|Verzache;The Winner Takes It All|Meryl Streep;What's Up?|4 Non Blondes;It's Been So Long|The Living Tombstone;Sitio do Tio Harry|Sid, NOG, André Nine;Howl's Moving Castle - Merry Go Round of Life|Vitamin String Quartet;熱情のスペクトラム|Ikimonogakari;Yugure no Tori|Shinsei Kamattechan;Teenagers|My Chemical Romance;O Descobridor Dos Sete Mares|Tim Maia;Não Quero Dinheiro|Tim Maia;Numb|Linkin Park;I Can't Handle Change|Roar;Na Moral Cansei|Tavin, Ciro Daniel;Harder, Better, Faster, Stronger|Daft Punk;Só Os Loucos Sabem|Charlie Brown Jr.;Dias De Luta, Dias De Glória|Charlie Brown Jr.;Ela Vai Voltar|Charlie Brown Jr.;Céu Azul|Charlie Brown Jr.;I'm Still Standing|Elton John;Stan|Eminem, Dido;Hey Ya!|Outkast;Come and Get Your Love|Redbone;505|Arctic Monkeys;No Surprises|Juliana Chahayed;Freaks|Surf Curse;Jealous|Eyedress;Revenge|XXXTENTACION;Ride|Twenty One Pilots;Heathens|Twenty One Pilots;Stressed Out|Twenty One Pilots;Hotel California|Eagles;Don't Stop Believin'|Journey;Do I Wanna Know?|Arctic Monkeys;Chamber Of Reflection|Mac DeMarco;Feel Good Inc.|Gorillaz, De La Soul;Wonderwall|Oasis;Life Goes On|Oliver Tree;The Night We Met|Lord Huron;Notion|The Rare Occasions;Yellow|Coldplay;Pumped Up Kicks|Foster The People;Somebody That I Used To Know|Gotye, Kimbra;Riptide|Vance Joy;Clocks|Coldplay;No Surprises|Radiohead;19-2000|Gorillaz;a thousand years|Christina Perri;The Rhythm Of The Night|Corona;Die With A Smile|Lady Gaga, Bruno Mars;Just the Two of Us|Grover Washington Jr., Bill Withers;Lonely|Akon;Beat It / State of Shock|Michael Jackson, The Jacksons;Honeypie|JAWNY;Deixa Alagar|Intimistas;Amiga da Minha Mulher|Seu Jorge;Clint Eastwood|Gorillaz;Get Lucky|Daft Punk, Pharrell Williams`.split(';').map(x=>x.split('|'));
+let files={};
+const norm=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
+const esc=s=>s.replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+function minha(q){
+ const used=new Set(),keys=Object.keys(files).sort((a,b)=>b.length-a.length);
+ const rows=M.map(([t,a])=>{const k=keys.find(k=>norm(k).includes(norm(t))&&(norm(t).length>7||norm(k).includes(norm(a.split(',')[0]))));if(k)used.add(k);return [t,a,k]});
+ keys.filter(k=>!used.has(k)).forEach(k=>rows.unshift([k,'Seu arquivo',k]));
+ $('list').innerHTML='<p><label for="fs"><b>Adicionar áudios do celular</b></label><br><input type="file" id="fs" accept="audio/*" multiple></p>'+rows.filter(r=>(r[0]+r[1]).toLowerCase().includes(q)).map(([t,a,k])=>`<div class="row"><span style="flex:1"><b>${esc(t)}</b><small>${esc(a)}</small></span>${k?`<button class="like" data-f="${esc(k)}" aria-label="Tocar arquivo">▶</button>`:`<a style="color:var(--hi)" target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=${encodeURIComponent(t+' '+a)}">YouTube</a>`}</div>`).join('');
+ $('fs').onchange=guardar;
+}
+let tab=P,cur=-1,on=false,step=0,ac,gain,an,timer,shuffle=false,repeat=false;
+function list(){
+ const q=$('q').value.toLowerCase();
+ const r=T.map((t,i)=>[t,i]).filter(([t,i])=>(tab=='Todas'||(tab=='Curtidas'?likes.includes(i):t[1]==tab))&&(t[0]+t[1]).toLowerCase().includes(q));
+ $('list').innerHTML=r.map(([t,i])=>`<div class="row ${i==cur?'on':''}"><button class="play" data-p="${i}"><span class="art" style="background:repeating-radial-gradient(circle at ${30+i*7}% 70%,hsl(${t[5]} 70% 55%) 0 5px,hsl(${t[5]+50} 70% 30%) 5px 10px)"></span><span><b>${t[0]}</b><small>${t[1]}</small></span></button><button class="like" data-l="${i}" aria-pressed="${likes.includes(i)}" aria-label="Curtir">${likes.includes(i)?'♥':'♡'}</button>${dl?`<button class="like" data-d="${i}" aria-label="Baixar">⤓</button>`:''}</div>`).join('')||'<p>Nada por aqui. Toque em ♡ para curtir uma faixa ou mude a busca.</p>';
+ $('tabs').innerHTML=[P,C,'Todas','Curtidas','Calma','Foco','Alegre','Noite'].map(n=>`<button aria-pressed="${n==tab}">${n}</button>`).join('');
+ if(tab==P)minha(q);
+ if(tab==C)celular(q);
+}
+function note(m,type,dur,v,c=ac,out=gain,n=c.currentTime){
+ const o=c.createOscillator(),g=c.createGain();
+ o.type=type;o.frequency.value=440*2**((m-69)/12);
+ g.gain.setValueAtTime(0,n);g.gain.linearRampToValueAtTime(v,n+.02);g.gain.exponentialRampToValueAtTime(.001,n+dur);
+ o.connect(g).connect(out);o.start(n);o.stop(n+dur);
+}
+function compose(cur,step,...to){
+ const t=T[cur],s=[0,3,5,7,10,12,15],root=t[3]+[0,5,-4,3][(step>>4)%4];
+ const soft=t[4]=='square'||t[4]=='sawtooth'?.08:.25;
+ if(step%8==0){note(root-12,'sine',1.6,.35,...to);[0,7,15].forEach(x=>note(root+x,'sine',2,.07,...to))}
+ if(step%2==0||(step*(cur+3))%5==0)note(root+12+s[(step*(cur+2)+(step>>3))%7],t[4],.5,soft,...to);
+}
+function tick(){
+ compose(cur,step);
+ $('seek').value=++step;
+ if(step>=128){if(repeat)step=0;else skip(1)}
+}
+let dl=null;
+dl={save:async({filename,data})=>{const a=document.createElement('a');a.href=URL.createObjectURL(data);a.download=filename;a.click()}};
+navigator.serviceWorker?.register('sw.js');
+async function baixar(i){
+ $('now').textContent='Preparando '+T[i][0]+'…';
+ try{
+  const sr=22050,len=30/T[i][2],c=new OfflineAudioContext(1,Math.ceil((128*len+2)*sr),sr),m=c.createGain();
+  m.gain.value=.6;m.connect(c.destination);
+  for(let s=0;s<128;s++)compose(i,s,c,m,s*len);
+  const a=(await c.startRendering()).getChannelData(0),v=new DataView(new ArrayBuffer(44+a.length*2));
+  const txt=(p,s)=>[...s].forEach((x,k)=>v.setUint8(p+k,x.charCodeAt(0))),u=(p,x)=>v.setUint32(p,x,true),h=(p,x)=>v.setUint16(p,x,true);
+  txt(0,'RIFF');u(4,36+a.length*2);txt(8,'WAVEfmt ');u(16,16);h(20,1);h(22,1);u(24,sr);u(28,sr*2);h(32,2);h(34,16);txt(36,'data');u(40,a.length*2);
+  a.forEach((x,k)=>v.setInt16(44+k*2,Math.max(-1,Math.min(1,x))*32767,true));
+  await dl.save({filename:T[i][0]+'.wav',data:new Blob([v],{type:'audio/wav'})});
+  $('now').textContent='Baixada: '+T[i][0];
+ }catch(e){$('now').textContent='O download não foi concluído. Tente de novo.'}
+}
+function run(v){
+ on=v;clearInterval(timer);
+ if(on){
+  if(!ac){ac=new AudioContext();gain=ac.createGain();an=ac.createAnalyser();gain.gain.value=$('vol').value;gain.connect(an).connect(ac.destination);draw()}
+  ac.resume();timer=setInterval(tick,30000/T[cur][2]);
+ }
+ $('pp').textContent=on?'⏸':'▶';$('pp').setAttribute('aria-label',on?'Pausar':'Tocar');
+}
+function play(i){$('au').pause();$('au').hidden=true;cur=i;step=0;$('seek').value=0;$('now').textContent=T[i][0];run(true);list()}
+function skip(d){play(shuffle?(cur+1+Math.random()*(T.length-1)|0)%T.length:(cur+d+T.length)%T.length)}
+function draw(){
+ const c=$('wave').getContext('2d'),a=new Uint8Array(an.fftSize);an.getByteTimeDomainData(a);
+ c.clearRect(0,0,640,36);c.strokeStyle=getComputedStyle(document.body).getPropertyValue('--hi');c.lineWidth=2;c.beginPath();
+ for(let x=0;x<640;x+=2)c.lineTo(x,18+(a[x]-128)*.4);
+ c.stroke();requestAnimationFrame(draw);
+}
+$('list').onclick=e=>{const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.r){const k=b.dataset.r;delete files[k];try{loja().delete(k)}catch(x){}list();return}
+ if(b.dataset.f){run(false);$('au').hidden=false;$('au').src=files[b.dataset.f];$('au').play();$('now').textContent=b.dataset.f;return}
+ if(b.dataset.d){baixar(+b.dataset.d)}
+ else if(b.dataset.p){const i=+b.dataset.p;i==cur?run(!on):play(i)}
+ else{const i=+b.dataset.l;likes=likes.includes(i)?likes.filter(x=>x!=i):[...likes,i];try{localStorage.setItem('likes',JSON.stringify(likes))}catch(e){}list()}};
+$('tabs').onclick=e=>{if(e.target.tagName=='BUTTON'){tab=e.target.textContent;list()}};
+$('q').oninput=list;
+$('pp').onclick=()=>cur<0?play(0):run(!on);
+$('next').onclick=()=>skip(1);$('prev').onclick=()=>skip(-1);
+$('sh').onclick=e=>e.currentTarget.setAttribute('aria-pressed',shuffle=!shuffle);
+$('rp').onclick=e=>e.currentTarget.setAttribute('aria-pressed',repeat=!repeat);
+$('seek').oninput=e=>step=Math.min(127,+e.target.value);
+$('vol').oninput=e=>{if(gain)gain.gain.value=e.target.value};
+list();
+</script>
+</body>
+</html>
